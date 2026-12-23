@@ -8,6 +8,9 @@
   <title>Łowcy Kurzu — Panel</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Firebase SDK (compat) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
     .cal-day { min-height: 76px; }
@@ -24,7 +27,7 @@
         <h1 class="text-2xl font-bold text-slate-900">Łowcy Kurzu</h1>
         <p class="text-sm text-slate-500">Łowcy Kurzu — logowanie</p>
         <div id="loginSyncBadge" class="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
-          <span class="w-2 h-2 rounded-full bg-amber-400"></span> Podgląd lokalny
+          <span class="w-2 h-2 rounded-full bg-amber-400"></span> Łączenie z chmurą...
         </div>
       </div>
 
@@ -43,7 +46,6 @@
           Zaloguj się
         </button>
       </div>
-      
     </div>
   </div>
 
@@ -318,6 +320,21 @@
   </div>
 
 <script>
+// === KONFIGURACJA CHMURY FIREBASE ===
+// Wklej tutaj swoje dane z Firebase Console -> Project settings -> Your apps
+const firebaseConfig = {
+  apiKey: "WKLEJ_TUTAJ_API_KEY",
+  authDomain: "WKLEJ_TUTAJ_AUTH_DOMAIN",
+  projectId: "WKLEJ_TUTAJ_PROJECT_ID",
+  storageBucket: "WKLEJ_TUTAJ_STORAGE_BUCKET",
+  messagingSenderId: "WKLEJ_TUTAJ_SENDER_ID",
+  appId: "WKLEJ_TUTAJ_APP_ID"
+};
+
+let db = null;
+let cloudDocRef = null;
+let isCloudReady = false;
+
 const DEFAULT_USERS = [
   { id: 'u1', name: 'Szef', role: 'szef', pin: '1234' },
   { id: 'u2', name: 'Biuro - Kasia', role: 'biuro', pin: '0000' },
@@ -346,6 +363,52 @@ function toISODate(d) {
 function fmtMoney(n) { return (Number(n) || 0).toFixed(2).replace('.', ',') + ' zł'; }
 function isAdmin() { return currentUser && (currentUser.role === 'szef' || currentUser.role === 'biuro'); }
 
+function setSyncStatus(online, text) {
+  const dot = document.getElementById('syncDot');
+  const txt = document.getElementById('syncText');
+  const badge = document.getElementById('loginSyncBadge');
+  if (dot) dot.className = `w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-amber-400'}`;
+  if (txt) txt.textContent = text;
+  if (badge) badge.innerHTML = `<span class="w-2 h-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-amber-400'}"></span> ${text}`;
+}
+
+function initFirebase() {
+  const hasRealConfig = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('WKLEJ_TUTAJ');
+  if (!hasRealConfig || typeof firebase === 'undefined') {
+    setSyncStatus(false, 'Podgląd lokalny (brak kluczy Firebase)');
+    return;
+  }
+  try {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    cloudDocRef = db.collection('lowcy_kurzu').doc('main_state');
+
+    cloudDocRef.onSnapshot((doc) => {
+      if (doc.exists) {
+        const data = doc.data();
+        state = {
+          users: (data.users && data.users.length) ? data.users : [...DEFAULT_USERS],
+          entries: Array.isArray(data.entries) ? data.entries : [],
+          initialBalance: Number(data.initialBalance) || 0
+        };
+        localStorage.setItem('lowcy_kurzu_state', JSON.stringify(state));
+        populateLoginUsers();
+        if (currentUser) renderAll();
+      } else {
+        cloudDocRef.set(state).catch(() => {});
+      }
+      isCloudReady = true;
+      setSyncStatus(true, 'Chmura online');
+    }, (err) => {
+      console.error('Błąd Firebase:', err);
+      setSyncStatus(false, 'Błąd połączenia z chmurą');
+    });
+  } catch (e) {
+    console.error('Init Firebase error:', e);
+    setSyncStatus(false, 'Podgląd lokalny');
+  }
+}
+
 function loadLocal() {
   try {
     const saved = JSON.parse(localStorage.getItem('lowcy_kurzu_state'));
@@ -361,6 +424,12 @@ function loadLocal() {
 
 function persistState() {
   localStorage.setItem('lowcy_kurzu_state', JSON.stringify(state));
+  if (cloudDocRef && isCloudReady) {
+    cloudDocRef.set(state).catch((err) => {
+      console.error('Błąd zapisu do chmury:', err);
+      setSyncStatus(false, 'Błąd zapisu w chmurze');
+    });
+  }
 }
 
 function populateLoginUsers() {
@@ -607,7 +676,6 @@ function renderCalendar() {
       </button>`;
   }
 
-  // Uzupełnij ostatni tydzień pustymi komórkami, żeby siatka była równa
   const totalCells = startOffset + daysInMonth;
   const trailing = (7 - (totalCells % 7)) % 7;
   for (let i = 0; i < trailing; i++) {
@@ -806,6 +874,7 @@ loadLocal();
 populateLoginUsers();
 updateCategories();
 updateUnpaidCategories();
+initFirebase();
 </script>
 </body>
 </html>
