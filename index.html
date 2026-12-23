@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Łowcy Kurzu — Panel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+    .cal-day { min-height: 76px; }
+    @media (max-width: 640px) { .cal-day { min-height: 62px; } }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen">
+
+  <!-- EKRAN LOGOWANIA -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4 bg-slate-900">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+      <div class="text-center mb-6">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-500 text-white text-2xl font-bold mb-3 shadow">ŁK</div>
+        <h1 class="text-2xl font-bold text-slate-900">Łowcy Kurzu</h1>
+        <p class="text-sm text-slate-500">Łowcy Kurzu — logowanie</p>
+        <div id="loginSyncBadge" class="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
+          <span class="w-2 h-2 rounded-full bg-amber-400"></span> Podgląd lokalny
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Wybierz osobę</label>
+          <select id="loginUserSelect" class="w-full border border-slate-300 rounded-xl px-3 py-3 text-base bg-white focus:ring-2 focus:ring-amber-500 outline-none"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Kod PIN (4 cyfry)</label>
+          <input id="loginPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="••••"
+            class="w-full border border-slate-300 rounded-xl px-3 py-3 text-center text-2xl tracking-[0.5em] font-bold focus:ring-2 focus:ring-amber-500 outline-none" />
+        </div>
+        <p id="loginError" class="text-sm text-red-600 text-center hidden"></p>
+        <button onclick="attemptLogin()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-3 rounded-xl transition">
+          Zaloguj się
+        </button>
+      </div>
+      <div class="mt-5 pt-4 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+        Startowe PIN-y: Szef (1234) • Biuro (0000) • Pracownicy (1111, 2222, 3333)
+      </div>
+    </div>
+  </div>
+
+  <!-- GŁÓWNA APLIKACJA -->
+  <div id="appScreen" class="hidden min-h-screen flex flex-col">
+    <!-- Górny pasek -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow">
+      <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-amber-500 flex items-center justify-center font-bold text-sm">ŁK</div>
+          <div>
+            <div class="font-bold leading-tight">Łowcy Kurzu</div>
+            <div class="text-xs text-slate-300 flex items-center gap-1.5">
+              <span id="syncDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <span id="syncText">Podgląd lokalny</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div id="adminFilterWrap" class="hidden">
+            <select id="workerFilter" onchange="renderAll()" class="bg-slate-800 text-white text-xs sm:text-sm rounded-lg px-2.5 py-2 border border-slate-700 outline-none">
+              <option value="ALL">Wszyscy pracownicy</option>
+            </select>
+          </div>
+          <span id="currentUserBadge" class="text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-700"></span>
+          <button onclick="logout()" class="text-xs bg-red-600/90 hover:bg-red-600 px-3 py-1.5 rounded-lg font-medium">Wyloguj</button>
+        </div>
+      </div>
+
+      <!-- Nawigacja zakładek -->
+      <nav class="max-w-6xl mx-auto px-4 flex gap-1 border-t border-slate-800 overflow-x-auto">
+        <button onclick="switchTab('calendar')" id="tab-calendar" class="tab-btn px-4 py-2.5 text-sm font-semibold border-b-2 border-amber-500 text-amber-400 whitespace-nowrap">Kalendarz</button>
+        <button onclick="switchTab('unpaid')" id="tab-unpaid" class="tab-btn px-4 py-2.5 text-sm font-semibold border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap flex items-center gap-1.5">
+          Nieopłacone
+          <span id="unpaidTabCount" class="hidden text-[10px] font-bold bg-rose-600 text-white px-1.5 py-0.5 rounded-full">0</span>
+        </button>
+        <button onclick="switchTab('summary')" id="tab-summary" class="tab-btn admin-only hidden px-4 py-2.5 text-sm font-semibold border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">Podsumowanie</button>
+        <button onclick="switchTab('team')" id="tab-team" class="tab-btn admin-only hidden px-4 py-2.5 text-sm font-semibold border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">Zespół</button>
+      </nav>
+    </header>
+
+    <main class="max-w-6xl w-full mx-auto p-3 sm:p-4 flex-1 space-y-4">
+
+      <!-- PASEK SALDA (tylko Szef / Biuro) -->
+      <section id="balanceBar" class="admin-only hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="text-xs uppercase font-bold text-slate-500 tracking-wide">Aktualne saldo firmy</div>
+            <div id="currentBalanceVal" class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-0.5">0,00 zł</div>
+            <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-1">
+              <span>Początkowe: <span id="balStartLabel" class="font-semibold text-slate-700">0,00 zł</span></span>
+              <span>+ Dochody: <span id="balIncLabel" class="font-semibold text-emerald-600">0,00 zł</span></span>
+              <span>− Koszty: <span id="balExpLabel" class="font-semibold text-rose-600">0,00 zł</span></span>
+              <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold border border-rose-200">
+                Zaległe opłaty: <span id="balOverdueLabel">0,00 zł</span>
+              </span>
+            </div>
+          </div>
+
+          <form onsubmit="saveInitialBalance(event)" class="flex items-end gap-2 w-full md:w-auto">
+            <div class="flex-1 md:w-44">
+              <label for="initialBalanceInput" class="block text-[11px] font-semibold text-slate-600 uppercase mb-1">Saldo początkowe (zł)</label>
+              <input id="initialBalanceInput" type="number" step="0.01" placeholder="np. 5000"
+                class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold focus:ring-2 focus:ring-amber-500 outline-none" />
+            </div>
+            <button type="submit" class="bg-amber-500 hover:bg-amber-600 text-white font-semibold px-4 py-2 rounded-xl text-sm shrink-0">
+              Zapisz
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- ZAKŁADKA: KALENDARZ -->
+      <section id="view-calendar" class="space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <!-- Kalendarz miesięczny -->
+          <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4">
+            <div class="flex items-center justify-between mb-3">
+              <button onclick="changeMonth(-1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">&larr;</button>
+              <h2 id="monthLabel" class="text-lg font-bold capitalize"></h2>
+              <button onclick="changeMonth(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">&rarr;</button>
+            </div>
+            <div class="grid grid-cols-7 text-center text-[11px] font-semibold text-slate-500 mb-1">
+              <div>Pn</div><div>Wt</div><div>Śr</div><div>Cz</div><div>Pt</div><div>So</div><div>Nd</div>
+            </div>
+            <div id="calendarGrid" class="grid grid-cols-7 gap-1"></div>
+
+            <!-- Szybkie podsumowanie miesiąca -->
+            <div class="mt-4 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
+              <div class="bg-emerald-50 rounded-xl p-2">
+                <div class="text-[11px] text-emerald-700 font-medium">Dochód m-c</div>
+                <div id="mIncome" class="text-sm sm:text-base font-bold text-emerald-700">0 zł</div>
+              </div>
+              <div class="bg-rose-50 rounded-xl p-2">
+                <div class="text-[11px] text-rose-700 font-medium">Koszty m-c</div>
+                <div id="mExpense" class="text-sm sm:text-base font-bold text-rose-700">0 zł</div>
+              </div>
+              <div class="bg-slate-100 rounded-xl p-2">
+                <div class="text-[11px] text-slate-600 font-medium">Wynik netto</div>
+                <div id="mNet" class="text-sm sm:text-base font-bold text-slate-900">0 zł</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel wybranego dnia (wyłącznie Finanse) -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col">
+            <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+              <div>
+                <div class="text-xs text-slate-500">Finanse • Wybrany dzień</div>
+                <h3 id="selectedDateLabel" class="font-bold text-lg"></h3>
+              </div>
+              <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">Finanse</span>
+            </div>
+
+            <!-- Lista i formularz finansów -->
+            <div id="dayFinPanel" class="space-y-3 flex-1">
+              <div id="finList" class="space-y-2 max-h-72 overflow-y-auto"></div>
+              <form id="finForm" onsubmit="addFinance(event)" class="pt-3 border-t border-slate-100 space-y-2.5">
+                <div class="text-xs font-bold text-slate-700">Nowy wpis finansowy</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Typ wpisu</label>
+                    <select id="finType" onchange="updateCategories()" class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white font-semibold">
+                      <option value="expense" selected>- Koszt</option>
+                      <option value="income">+ Dochód (Faktura)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Kategoria</label>
+                    <select id="finCat" class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white"></select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Kwota (zł)</label>
+                    <input id="finAmount" type="number" step="0.01" min="0.01" required placeholder="Kwota (zł)" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Pracownik</label>
+                    <select id="finWorker" class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white"></select>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Forma płatności</label>
+                  <select id="finPayment" class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white font-medium">
+                    <option value="Przelew">Przelew</option>
+                    <option value="Gotówka">Gotówka</option>
+                    <option value="Do zapłaty">Do zapłaty</option>
+                  </select>
+                </div>
+                <label class="flex items-center gap-2 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 cursor-pointer">
+                  <input id="finOverdue" type="checkbox" class="rounded text-rose-600 focus:ring-rose-500" />
+                  Oznacz jako nieopłacone / zaległa opłata
+                </label>
+                <input id="finDesc" type="text" placeholder="Opis (np. nr faktury, paliwo)" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <button type="submit" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg text-sm">+ Zapisz wpis</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ZAKŁADKA: NIEOPŁACONE -->
+      <section id="view-unpaid" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-rose-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Tabela nieopłaconych wpisów</h2>
+            <p class="text-xs text-slate-500">Lista wszystkich faktur i kosztów oznaczonych jako zaległe / nieopłacone. Wpisy dodane tutaj pojawią się automatycznie w kalendarzu.</p>
+          </div>
+          <div class="bg-rose-50 border border-rose-200 rounded-xl px-4 py-2 text-right">
+            <div class="text-[11px] uppercase font-bold text-rose-700">Suma nieopłaconych</div>
+            <div id="unpaidTotalVal" class="text-lg font-extrabold text-rose-700">0,00 zł</div>
+          </div>
+        </div>
+
+        <!-- Uproszczony formularz dodawania zaległości prosto z tabeli Nieopłacone -->
+        <form id="unpaidForm" onsubmit="addUnpaidEntry(event)" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <div class="text-sm font-bold text-slate-800">+ Szybko dodaj zaległość (pojawi się w kalendarzu)</div>
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <div class="sm:w-40">
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Data</label>
+              <input id="unpaidDate" type="date" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white" />
+            </div>
+            <div class="sm:w-36">
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Kwota (zł)</label>
+              <input id="unpaidAmount" type="number" step="0.01" min="0.01" required placeholder="np. 450" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
+            </div>
+            <div class="flex-1">
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Opis zaległości</label>
+              <input id="unpaidDesc" type="text" placeholder="np. ZUS, paliwo, faktura nr 12/2026" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div class="flex items-end">
+              <button type="submit" class="w-full sm:w-auto bg-rose-600 hover:bg-rose-700 text-white font-semibold px-5 py-2 rounded-lg text-sm shrink-0">
+                + Dodaj zaległość
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 overflow-x-auto">
+          <table class="w-full text-sm text-left min-w-[680px]">
+            <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
+              <tr>
+                <th class="py-2 pr-3">Data</th>
+                <th class="py-2 px-3">Typ</th>
+                <th class="py-2 px-3">Kategoria</th>
+                <th class="py-2 px-3">Forma płatności</th>
+                <th class="py-2 px-3">Pracownik</th>
+                <th class="py-2 px-3">Opis</th>
+                <th class="py-2 px-3 text-right">Kwota</th>
+                <th class="py-2 pl-3 text-right">Akcja</th>
+              </tr>
+            </thead>
+            <tbody id="unpaidTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ZAKŁADKA: PODSUMOWANIE (tylko Szef / Biuro) -->
+      <section id="view-summary" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex items-center justify-between flex-wrap gap-2">
+          <h2 class="text-lg font-bold">Podsumowanie miesięczne</h2>
+          <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-2 rounded-xl">Eksport CSV (Excel)</button>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+          <h3 class="font-bold text-sm text-slate-600 mb-3">Dochody vs Koszty (na pracownika)</h3>
+          <div class="h-64"><canvas id="summaryChart"></canvas></div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 overflow-x-auto">
+          <h3 class="font-bold text-sm text-slate-600 mb-3">Zestawienie zespołu</h3>
+          <table class="w-full text-sm text-left">
+            <thead class="text-xs uppercase text-slate-500 border-b">
+              <tr>
+                <th class="py-2 pr-3">Pracownik</th>
+                <th class="py-2 px-3 text-right">Dochód</th>
+                <th class="py-2 px-3 text-right">Koszty</th>
+                <th class="py-2 pl-3 text-right">Netto</th>
+              </tr>
+            </thead>
+            <tbody id="summaryTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ZAKŁADKA: ZESPÓŁ (tylko Szef / Biuro) -->
+      <section id="view-team" class="hidden space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="md:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <h2 class="text-lg font-bold mb-3">Lista zespołu</h2>
+            <div id="teamList" class="space-y-2"></div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <h3 class="font-bold mb-3">Dodaj osobę</h3>
+            <form onsubmit="addUser(event)" class="space-y-3">
+              <input id="newUserName" type="text" required placeholder="Imię i nazwisko" class="w-full border rounded-xl px-3 py-2 text-sm" />
+              <select id="newUserRole" class="w-full border rounded-xl px-3 py-2 text-sm bg-white">
+                <option value="pracownik">Pracownik (tylko swoje)</option>
+                <option value="biuro">Biuro (pełny dostęp)</option>
+                <option value="szef">Szef (pełny dostęp)</option>
+              </select>
+              <input id="newUserPin" type="text" inputmode="numeric" maxlength="4" pattern="\d{4}" required placeholder="PIN (4 cyfry)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+              <button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl text-sm">+ Dodaj do zespołu</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+<script>
+const DEFAULT_USERS = [
+  { id: 'u1', name: 'Szef', role: 'szef', pin: '1234' },
+  { id: 'u2', name: 'Biuro - Kasia', role: 'biuro', pin: '0000' },
+  { id: 'u3', name: 'Jan Kowalski', role: 'pracownik', pin: '1111' },
+  { id: 'u4', name: 'Marek Nowak', role: 'pracownik', pin: '2222' },
+  { id: 'u5', name: 'Tomek Wiśniewski', role: 'pracownik', pin: '3333' }
+];
+
+let state = {
+  users: [...DEFAULT_USERS],
+  entries: [],
+  initialBalance: 0
+};
+
+let currentUser = null;
+let viewDate = new Date();
+let selectedDateStr = toISODate(new Date());
+let chartInstance = null;
+
+const INCOME_CATS = ['Faktura', 'Usługa', 'Gotówka', 'Inne'];
+const EXPENSE_CATS = ['Środki czystości', 'Zakupy dla pracowników', 'Paliwo', 'Narzędzia', 'Samochody', 'Inne'];
+
+function toISODate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function fmtMoney(n) { return (Number(n) || 0).toFixed(2).replace('.', ',') + ' zł'; }
+function isAdmin() { return currentUser && (currentUser.role === 'szef' || currentUser.role === 'biuro'); }
+
+function loadLocal() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('lowcy_kurzu_state'));
+    if (saved && saved.users && saved.users.length) {
+      state = {
+        users: saved.users,
+        entries: saved.entries || [],
+        initialBalance: Number(saved.initialBalance) || 0
+      };
+    }
+  } catch (e) {}
+}
+
+function persistState() {
+  localStorage.setItem('lowcy_kurzu_state', JSON.stringify(state));
+}
+
+function populateLoginUsers() {
+  const sel = document.getElementById('loginUserSelect');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = state.users.map(u => `<option value="${u.id}">${u.name} (${u.role})</option>`).join('');
+  if (prev && state.users.some(u => u.id === prev)) sel.value = prev;
+}
+
+function attemptLogin() {
+  const uid = document.getElementById('loginUserSelect').value;
+  const pin = document.getElementById('loginPinInput').value.trim();
+  const user = state.users.find(u => u.id === uid && u.pin === pin);
+  const errEl = document.getElementById('loginError');
+  if (!user) {
+    errEl.textContent = 'Nieprawidłowy kod PIN.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  errEl.classList.add('hidden');
+  currentUser = user;
+  document.getElementById('loginPinInput').value = '';
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('appScreen').classList.remove('hidden');
+  setupPermissionsUI();
+  updateCategories();
+  updateUnpaidCategories();
+  const uDate = document.getElementById('unpaidDate');
+  if (uDate && !uDate.value) uDate.value = selectedDateStr;
+  renderAll();
+}
+
+function logout() {
+  currentUser = null;
+  document.getElementById('appScreen').classList.add('hidden');
+  document.getElementById('loginScreen').classList.remove('hidden');
+  switchTab('calendar');
+}
+
+function setupPermissionsUI() {
+  document.getElementById('currentUserBadge').textContent = `${currentUser.name}`;
+  document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
+  document.getElementById('adminFilterWrap').classList.toggle('hidden', !isAdmin());
+  populateWorkerSelects();
+}
+
+function populateWorkerSelects() {
+  const filter = document.getElementById('workerFilter');
+  const prevF = filter.value || 'ALL';
+  filter.innerHTML = `<option value="ALL">Wszyscy pracownicy</option>` +
+    state.users.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
+  filter.value = prevF;
+
+  const finW = document.getElementById('finWorker');
+  const unpaidW = document.getElementById('unpaidWorker');
+  if (isAdmin()) {
+    const opts = state.users.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
+    if (finW) { finW.innerHTML = opts; finW.disabled = false; }
+    if (unpaidW) { unpaidW.innerHTML = opts; unpaidW.disabled = false; }
+  } else {
+    const selfOpt = `<option value="${currentUser.id}">${currentUser.name}</option>`;
+    if (finW) { finW.innerHTML = selfOpt; finW.disabled = true; }
+    if (unpaidW) { unpaidW.innerHTML = selfOpt; unpaidW.disabled = true; }
+  }
+}
+
+function switchTab(tab) {
+  ['calendar', 'unpaid', 'summary', 'team'].forEach(t => {
+    const view = document.getElementById(`view-${t}`);
+    if (view) view.classList.toggle('hidden', t !== tab);
+    const btn = document.getElementById(`tab-${t}`);
+    if (btn) {
+      btn.classList.toggle('border-amber-500', t === tab);
+      btn.classList.toggle('text-amber-400', t === tab);
+      btn.classList.toggle('border-transparent', t !== tab);
+      btn.classList.toggle('text-slate-300', t !== tab);
+    }
+  });
+  if (tab === 'unpaid') {
+    const uDate = document.getElementById('unpaidDate');
+    if (uDate && !uDate.value) uDate.value = selectedDateStr;
+    renderUnpaidTable();
+  }
+  if (tab === 'summary') renderSummary();
+  if (tab === 'team') renderTeam();
+}
+
+function updateCategories() {
+  const type = document.getElementById('finType').value;
+  const cats = type === 'income' ? INCOME_CATS : EXPENSE_CATS;
+  document.getElementById('finCat').innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+function updateUnpaidCategories() {
+  const typeEl = document.getElementById('unpaidType');
+  const catEl = document.getElementById('unpaidCat');
+  if (!typeEl || !catEl) return;
+  const cats = typeEl.value === 'income' ? INCOME_CATS : EXPENSE_CATS;
+  catEl.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+function addUnpaidEntry(e) {
+  e.preventDefault();
+  const dateVal = document.getElementById('unpaidDate').value || selectedDateStr;
+  state.entries.push({
+    id: 'e' + Date.now(),
+    date: dateVal,
+    type: 'expense',
+    category: 'Inne',
+    amount: parseFloat(document.getElementById('unpaidAmount').value),
+    paymentMethod: 'Do zapłaty',
+    overdue: true,
+    desc: document.getElementById('unpaidDesc').value.trim(),
+    workerId: currentUser.id
+  });
+  e.target.reset();
+  document.getElementById('unpaidDate').value = dateVal;
+  persistState();
+  renderAll();
+}
+
+function userNameById(id) {
+  const u = state.users.find(x => x.id === id);
+  return u ? u.name : 'Nieznany';
+}
+
+function getVisibleEntries() {
+  let list = state.entries;
+  if (!isAdmin()) return list.filter(e => e.workerId === currentUser.id);
+  const f = document.getElementById('workerFilter').value;
+  if (f && f !== 'ALL') list = list.filter(e => e.workerId === f);
+  return list;
+}
+
+function saveInitialBalance(e) {
+  e.preventDefault();
+  const val = parseFloat(document.getElementById('initialBalanceInput').value);
+  state.initialBalance = isNaN(val) ? 0 : val;
+  persistState();
+  renderBalanceBar();
+}
+
+function renderBalanceBar() {
+  if (!isAdmin()) return;
+  const start = Number(state.initialBalance) || 0;
+  const totalInc = state.entries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+  const totalExp = state.entries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+  const totalOverdue = state.entries.filter(e => e.overdue).reduce((s, e) => s + Number(e.amount), 0);
+  const current = start + totalInc - totalExp;
+
+  const balEl = document.getElementById('currentBalanceVal');
+  balEl.textContent = fmtMoney(current);
+  balEl.className = `text-2xl sm:text-3xl font-extrabold mt-0.5 ${current < 0 ? 'text-rose-600' : 'text-slate-900'}`;
+
+  document.getElementById('balStartLabel').textContent = fmtMoney(start);
+  document.getElementById('balIncLabel').textContent = fmtMoney(totalInc);
+  document.getElementById('balExpLabel').textContent = fmtMoney(totalExp);
+  document.getElementById('balOverdueLabel').textContent = fmtMoney(totalOverdue);
+
+  const inp = document.getElementById('initialBalanceInput');
+  if (document.activeElement !== inp) inp.value = start;
+}
+
+function changeMonth(delta) {
+  viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + delta, 1);
+  renderCalendar();
+}
+
+function selectDay(ds) {
+  selectedDateStr = ds;
+  renderCalendar();
+  renderDayPanel();
+}
+
+function openDayFromUnpaid(ds) {
+  selectedDateStr = ds;
+  const [y, m] = ds.split('-').map(Number);
+  viewDate = new Date(y, m - 1, 1);
+  switchTab('calendar');
+  renderAll();
+}
+
+function renderAll() {
+  populateWorkerSelects();
+  renderBalanceBar();
+  renderCalendar();
+  renderDayPanel();
+  renderUnpaidTable();
+  if (!document.getElementById('view-summary').classList.contains('hidden')) renderSummary();
+  if (!document.getElementById('view-team').classList.contains('hidden')) renderTeam();
+}
+
+function renderCalendar() {
+  const y = viewDate.getFullYear();
+  const m = viewDate.getMonth();
+  const monthStr = `${y}-${String(m + 1).padStart(2, '0')}`;
+  document.getElementById('monthLabel').textContent = viewDate.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+
+  const firstDay = new Date(y, m, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+
+  const visEntries = getVisibleEntries();
+  let mInc = 0, mExp = 0;
+  visEntries.filter(e => e.date.startsWith(monthStr)).forEach(e => {
+    if (e.type === 'income') mInc += Number(e.amount); else mExp += Number(e.amount);
+  });
+  document.getElementById('mIncome').textContent = fmtMoney(mInc);
+  document.getElementById('mExpense').textContent = fmtMoney(mExp);
+  document.getElementById('mNet').textContent = fmtMoney(mInc - mExp);
+
+  let html = '';
+  for (let i = 0; i < startOffset; i++) {
+    html += `<div class="cal-day rounded-xl bg-slate-50/70 border border-dashed border-slate-100"></div>`;
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = `${monthStr}-${String(d).padStart(2, '0')}`;
+    const isSel = ds === selectedDateStr;
+    const isToday = ds === toISODate(new Date());
+    const dEnt = visEntries.filter(e => e.date === ds);
+    const inc = dEnt.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+    const exp = dEnt.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+    const overdueSum = dEnt.filter(e => e.overdue).reduce((s, e) => s + Number(e.amount), 0);
+
+    html += `
+      <button onclick="selectDay('${ds}')" class="cal-day text-left p-1.5 rounded-xl border transition flex flex-col justify-between ${
+        isSel
+          ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-400/50'
+          : overdueSum > 0
+          ? 'border-rose-300 bg-rose-50/40 hover:bg-rose-50'
+          : 'border-slate-200 hover:bg-slate-50 bg-white'
+      }">
+        <div class="flex items-center justify-between w-full">
+          <span class="text-xs font-bold ${isToday ? 'bg-slate-900 text-white px-1.5 rounded-md' : 'text-slate-700'}">${d}</span>
+          ${overdueSum > 0 ? `<span class="w-2 h-2 rounded-full bg-rose-500" title="Nieopłacone"></span>` : ''}
+        </div>
+        <div class="text-[10px] leading-tight mt-1 space-y-0.5 truncate">
+          ${inc > 0 ? `<div class="text-emerald-600 font-semibold">+${inc.toFixed(0)}</div>` : ''}
+          ${exp > 0 ? `<div class="text-rose-600 font-semibold">-${exp.toFixed(0)}</div>` : ''}
+          ${overdueSum > 0 ? `<div class="text-[9px] font-bold text-rose-700 bg-rose-100 rounded px-1 truncate">nieopł. ${overdueSum.toFixed(0)}</div>` : ''}
+        </div>
+      </button>`;
+  }
+
+  // Uzupełnij ostatni tydzień pustymi komórkami, żeby siatka była równa
+  const totalCells = startOffset + daysInMonth;
+  const trailing = (7 - (totalCells % 7)) % 7;
+  for (let i = 0; i < trailing; i++) {
+    html += `<div class="cal-day rounded-xl bg-slate-50/70 border border-dashed border-slate-100"></div>`;
+  }
+
+  document.getElementById('calendarGrid').innerHTML = html;
+}
+
+function renderDayPanel() {
+  const dt = new Date(selectedDateStr + 'T12:00:00');
+  document.getElementById('selectedDateLabel').textContent = dt.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'long' });
+
+  const entries = getVisibleEntries().filter(e => e.date === selectedDateStr);
+  document.getElementById('finList').innerHTML = entries.length ? entries.map(e => `
+    <div class="p-2.5 rounded-xl border ${e.overdue ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-slate-50'} flex justify-between items-start gap-2">
+      <div>
+        <div class="text-xs font-bold ${e.type === 'income' ? 'text-emerald-700' : 'text-rose-700'}">
+          ${e.type === 'income' ? '+' : '-'}${fmtMoney(e.amount)} • ${e.category}
+        </div>
+        <div class="text-[11px] font-medium text-slate-600 mt-0.5">
+          ${e.paymentMethod || 'Przelew'} ${e.overdue ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 font-bold text-[10px]">NIEOPŁACONE</span>' : ''}
+        </div>
+        ${e.desc ? `<div class="text-xs text-slate-600 mt-0.5">${e.desc}</div>` : ''}
+        <div class="text-[11px] text-slate-400">${userNameById(e.workerId)}</div>
+      </div>
+      <div class="flex flex-col gap-1 shrink-0 text-right">
+        <button onclick="toggleOverdue('${e.id}')" class="text-[10px] font-semibold px-2 py-1 rounded border ${e.overdue ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-rose-700 border-rose-200'}">
+          ${e.overdue ? 'Opłacone' : 'Zaległe'}
+        </button>
+        <button onclick="deleteEntry('${e.id}')" class="text-[10px] text-red-500 px-2 py-1 hover:bg-red-50 rounded">Usuń</button>
+      </div>
+    </div>
+  `).join('') : '<div class="text-xs text-slate-400 text-center py-4">Brak wpisów finansowych na ten dzień.</div>';
+}
+
+function renderUnpaidTable() {
+  const list = getVisibleEntries()
+    .filter(e => e.overdue)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const countBadge = document.getElementById('unpaidTabCount');
+  if (countBadge) {
+    countBadge.textContent = list.length;
+    countBadge.classList.toggle('hidden', list.length === 0);
+  }
+
+  const total = list.reduce((s, e) => s + Number(e.amount), 0);
+  const totalEl = document.getElementById('unpaidTotalVal');
+  if (totalEl) totalEl.textContent = fmtMoney(total);
+
+  const tbody = document.getElementById('unpaidTableBody');
+  if (!tbody) return;
+  tbody.innerHTML = list.length ? list.map(e => `
+    <tr class="border-b border-slate-100 hover:bg-rose-50/40">
+      <td class="py-2 pr-3">
+        <button onclick="openDayFromUnpaid('${e.date}')" class="text-xs font-bold text-amber-700 hover:underline">${e.date}</button>
+      </td>
+      <td class="py-2 px-3 text-xs font-semibold ${e.type === 'income' ? 'text-emerald-700' : 'text-rose-700'}">${e.type === 'income' ? 'Dochód' : 'Koszt'}</td>
+      <td class="py-2 px-3 text-xs">${e.category}</td>
+      <td class="py-2 px-3 text-xs">${e.paymentMethod || 'Przelew'}</td>
+      <td class="py-2 px-3 text-xs">${userNameById(e.workerId)}</td>
+      <td class="py-2 px-3 text-xs text-slate-600">${e.desc || '—'}</td>
+      <td class="py-2 px-3 text-right font-bold text-rose-700">${fmtMoney(e.amount)}</td>
+      <td class="py-2 pl-3 text-right whitespace-nowrap space-x-1">
+        <button onclick="toggleOverdue('${e.id}')" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">Opłacone</button>
+        <button onclick="deleteEntry('${e.id}')" class="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg">Usuń</button>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="8" class="text-center py-6 text-xs text-slate-400">Brak nieopłaconych wpisów.</td></tr>`;
+}
+
+function addFinance(e) {
+  e.preventDefault();
+  const workerId = isAdmin() ? document.getElementById('finWorker').value : currentUser.id;
+  state.entries.push({
+    id: 'e' + Date.now(),
+    date: selectedDateStr,
+    type: document.getElementById('finType').value,
+    category: document.getElementById('finCat').value,
+    amount: parseFloat(document.getElementById('finAmount').value),
+    paymentMethod: document.getElementById('finPayment').value,
+    overdue: document.getElementById('finOverdue').checked,
+    desc: document.getElementById('finDesc').value.trim(),
+    workerId
+  });
+  e.target.reset();
+  updateCategories();
+  persistState();
+  renderAll();
+}
+
+function toggleOverdue(id) {
+  const entry = state.entries.find(x => x.id === id);
+  if (!entry) return;
+  entry.overdue = !entry.overdue;
+  persistState();
+  renderAll();
+}
+
+function deleteEntry(id) {
+  state.entries = state.entries.filter(x => x.id !== id);
+  persistState();
+  renderAll();
+}
+
+function renderSummary() {
+  const monthStr = `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`;
+  const mEntries = state.entries.filter(e => e.date.startsWith(monthStr));
+
+  const rows = state.users.map(u => {
+    const inc = mEntries.filter(e => e.workerId === u.id && e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+    const exp = mEntries.filter(e => e.workerId === u.id && e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+    return { name: u.name, inc, exp, net: inc - exp };
+  });
+
+  document.getElementById('summaryTableBody').innerHTML = rows.map(r => `
+    <tr class="border-b border-slate-100">
+      <td class="py-2 pr-3 font-medium">${r.name}</td>
+      <td class="py-2 px-3 text-right text-emerald-700 font-semibold">${fmtMoney(r.inc)}</td>
+      <td class="py-2 px-3 text-right text-rose-700 font-semibold">${fmtMoney(r.exp)}</td>
+      <td class="py-2 pl-3 text-right font-bold">${fmtMoney(r.net)}</td>
+    </tr>
+  `).join('');
+
+  const ctx = document.getElementById('summaryChart');
+  if (chartInstance) chartInstance.destroy();
+  chartInstance = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: rows.map(r => r.name),
+      datasets: [
+        { label: 'Dochód (zł)', data: rows.map(r => r.inc), backgroundColor: '#10b981' },
+        { label: 'Koszty (zł)', data: rows.map(r => r.exp), backgroundColor: '#f43f5e' }
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false }
+  });
+}
+
+function exportCSV() {
+  const monthStr = `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`;
+  const list = state.entries.filter(e => e.date.startsWith(monthStr));
+  let csv = '\uFEFFData;Typ;Kategoria;Kwota;Forma płatności;Zaległa;Pracownik;Opis\n';
+  list.forEach(e => {
+    csv += `${e.date};${e.type === 'income' ? 'Dochód' : 'Koszt'};${e.category};${String(e.amount).replace('.', ',')};${e.paymentMethod || 'Przelew'};${e.overdue ? 'TAK' : 'NIE'};${userNameById(e.workerId)};"${(e.desc || '').replace(/"/g, '""')}"\n`;
+  });
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `lowcy-kurzu-${monthStr}.csv`;
+  a.click();
+}
+
+function renderTeam() {
+  const roleBadge = {
+    szef: 'bg-amber-100 text-amber-800',
+    biuro: 'bg-indigo-100 text-indigo-800',
+    pracownik: 'bg-slate-100 text-slate-700'
+  };
+  document.getElementById('teamList').innerHTML = state.users.map(u => `
+    <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50">
+      <div>
+        <div class="font-bold text-sm">${u.name}</div>
+        <div class="text-xs flex items-center gap-2 mt-0.5">
+          <span class="px-2 py-0.5 rounded-full font-semibold ${roleBadge[u.role] || ''}">${u.role}</span>
+          <span class="text-slate-500">PIN: ${u.pin}</span>
+        </div>
+      </div>
+      ${u.id !== currentUser.id ? `<button onclick="deleteUser('${u.id}')" class="text-xs text-red-600 hover:bg-red-50 px-2.5 py-1.5 rounded-lg">Usuń</button>` : '<span class="text-[11px] text-slate-400">Ty</span>'}
+    </div>
+  `).join('');
+}
+
+function addUser(e) {
+  e.preventDefault();
+  state.users.push({
+    id: 'u' + Date.now(),
+    name: document.getElementById('newUserName').value.trim(),
+    role: document.getElementById('newUserRole').value,
+    pin: document.getElementById('newUserPin').value.trim()
+  });
+  e.target.reset();
+  persistState();
+  renderAll();
+}
+
+function deleteUser(id) {
+  state.users = state.users.filter(u => u.id !== id);
+  persistState();
+  renderAll();
+}
+
+// Start
+loadLocal();
+populateLoginUsers();
+updateCategories();
+updateUnpaidCategories();
+</script>
+</body>
+</html>
