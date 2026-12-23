@@ -8,9 +8,6 @@
   <title>Łowcy Kurzu — Panel</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <!-- Firebase SDK (compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
     .cal-day { min-height: 76px; }
@@ -27,7 +24,7 @@
         <h1 class="text-2xl font-bold text-slate-900">Łowcy Kurzu</h1>
         <p class="text-sm text-slate-500">Łowcy Kurzu — logowanie</p>
         <div id="loginSyncBadge" class="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
-          <span class="w-2 h-2 rounded-full bg-amber-400"></span> Łączenie z chmurą...
+          <span class="w-2 h-2 rounded-full bg-amber-400"></span> Podgląd lokalny
         </div>
       </div>
 
@@ -45,6 +42,9 @@
         <button onclick="attemptLogin()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-3 rounded-xl transition">
           Zaloguj się
         </button>
+      </div>
+      <div class="mt-5 pt-4 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+        Startowe PIN-y: Szef (1234) • Biuro (0000) • Pracownicy (1111, 2222, 3333)
       </div>
     </div>
   </div>
@@ -102,6 +102,9 @@
               <span>− Koszty: <span id="balExpLabel" class="font-semibold text-rose-600">0,00 zł</span></span>
               <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold border border-rose-200">
                 Zaległe opłaty: <span id="balOverdueLabel">0,00 zł</span>
+              </span>
+              <span id="balPendingWrap" class="hidden px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold border border-amber-300">
+                Do zatwierdzenia: <span id="balPendingCount">0</span>
               </span>
             </div>
           </div>
@@ -320,20 +323,6 @@
   </div>
 
 <script>
-// === KONFIGURACJA CHMURY FIREBASE ===
-const firebaseConfig = {
-  apiKey: "AIzaSyCKoXXZP1-4vxHt69zvIHXhbr7pRye9x-0",
-  authDomain: "kominiarz-rojek.firebaseapp.com",
-  projectId: "kominiarz-rojek",
-  storageBucket: "kominiarz-rojek.firebasestorage.app",
-  messagingSenderId: "735490404609",
-  appId: "1:735490404609:web:b0f03f697bf9d0561c6b00",
-  measurementId: "G-WT9SSK58HT"
-};
-let db = null;
-let cloudDocRef = null;
-let isCloudReady = false;
-
 const DEFAULT_USERS = [
   { id: 'u1', name: 'Szef', role: 'szef', pin: '1234' },
   { id: 'u2', name: 'Biuro - Kasia', role: 'biuro', pin: '0000' },
@@ -362,52 +351,6 @@ function toISODate(d) {
 function fmtMoney(n) { return (Number(n) || 0).toFixed(2).replace('.', ',') + ' zł'; }
 function isAdmin() { return currentUser && (currentUser.role === 'szef' || currentUser.role === 'biuro'); }
 
-function setSyncStatus(online, text) {
-  const dot = document.getElementById('syncDot');
-  const txt = document.getElementById('syncText');
-  const badge = document.getElementById('loginSyncBadge');
-  if (dot) dot.className = `w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-amber-400'}`;
-  if (txt) txt.textContent = text;
-  if (badge) badge.innerHTML = `<span class="w-2 h-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-amber-400'}"></span> ${text}`;
-}
-
-function initFirebase() {
-  const hasRealConfig = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('WKLEJ_TUTAJ');
-  if (!hasRealConfig || typeof firebase === 'undefined') {
-    setSyncStatus(false, 'Podgląd lokalny (brak kluczy Firebase)');
-    return;
-  }
-  try {
-    firebase.initializeApp(firebaseConfig);
-    db = firebase.firestore();
-    cloudDocRef = db.collection('lowcy_kurzu').doc('main_state');
-
-    cloudDocRef.onSnapshot((doc) => {
-      if (doc.exists) {
-        const data = doc.data();
-        state = {
-          users: (data.users && data.users.length) ? data.users : [...DEFAULT_USERS],
-          entries: Array.isArray(data.entries) ? data.entries : [],
-          initialBalance: Number(data.initialBalance) || 0
-        };
-        localStorage.setItem('lowcy_kurzu_state', JSON.stringify(state));
-        populateLoginUsers();
-        if (currentUser) renderAll();
-      } else {
-        cloudDocRef.set(state).catch(() => {});
-      }
-      isCloudReady = true;
-      setSyncStatus(true, 'Chmura online');
-    }, (err) => {
-      console.error('Błąd Firebase:', err);
-      setSyncStatus(false, 'Błąd połączenia z chmurą');
-    });
-  } catch (e) {
-    console.error('Init Firebase error:', e);
-    setSyncStatus(false, 'Podgląd lokalny');
-  }
-}
-
 function loadLocal() {
   try {
     const saved = JSON.parse(localStorage.getItem('lowcy_kurzu_state'));
@@ -423,12 +366,6 @@ function loadLocal() {
 
 function persistState() {
   localStorage.setItem('lowcy_kurzu_state', JSON.stringify(state));
-  if (cloudDocRef && isCloudReady) {
-    cloudDocRef.set(state).catch((err) => {
-      console.error('Błąd zapisu do chmury:', err);
-      setSyncStatus(false, 'Błąd zapisu w chmurze');
-    });
-  }
 }
 
 function populateLoginUsers() {
@@ -484,15 +421,12 @@ function populateWorkerSelects() {
   filter.value = prevF;
 
   const finW = document.getElementById('finWorker');
-  const unpaidW = document.getElementById('unpaidWorker');
   if (isAdmin()) {
     const opts = state.users.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
     if (finW) { finW.innerHTML = opts; finW.disabled = false; }
-    if (unpaidW) { unpaidW.innerHTML = opts; unpaidW.disabled = false; }
   } else {
     const selfOpt = `<option value="${currentUser.id}">${currentUser.name}</option>`;
     if (finW) { finW.innerHTML = selfOpt; finW.disabled = true; }
-    if (unpaidW) { unpaidW.innerHTML = selfOpt; unpaidW.disabled = true; }
   }
 }
 
@@ -542,6 +476,7 @@ function addUnpaidEntry(e) {
     amount: parseFloat(document.getElementById('unpaidAmount').value),
     paymentMethod: 'Do zapłaty',
     overdue: true,
+    approved: isAdmin(),
     desc: document.getElementById('unpaidDesc').value.trim(),
     workerId: currentUser.id
   });
@@ -575,9 +510,11 @@ function saveInitialBalance(e) {
 function renderBalanceBar() {
   if (!isAdmin()) return;
   const start = Number(state.initialBalance) || 0;
-  const totalInc = state.entries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
-  const totalExp = state.entries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
-  const totalOverdue = state.entries.filter(e => e.overdue).reduce((s, e) => s + Number(e.amount), 0);
+  const approvedEntries = state.entries.filter(e => e.approved !== false);
+  const totalInc = approvedEntries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+  const totalExp = approvedEntries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+  const totalOverdue = approvedEntries.filter(e => e.overdue).reduce((s, e) => s + Number(e.amount), 0);
+  const pendingCount = state.entries.filter(e => e.approved === false).length;
   const current = start + totalInc - totalExp;
 
   const balEl = document.getElementById('currentBalanceVal');
@@ -588,6 +525,13 @@ function renderBalanceBar() {
   document.getElementById('balIncLabel').textContent = fmtMoney(totalInc);
   document.getElementById('balExpLabel').textContent = fmtMoney(totalExp);
   document.getElementById('balOverdueLabel').textContent = fmtMoney(totalOverdue);
+
+  const pendWrap = document.getElementById('balPendingWrap');
+  const pendCnt = document.getElementById('balPendingCount');
+  if (pendWrap && pendCnt) {
+    pendCnt.textContent = pendingCount;
+    pendWrap.classList.toggle('hidden', pendingCount === 0);
+  }
 
   const inp = document.getElementById('initialBalanceInput');
   if (document.activeElement !== inp) inp.value = start;
@@ -634,7 +578,7 @@ function renderCalendar() {
 
   const visEntries = getVisibleEntries();
   let mInc = 0, mExp = 0;
-  visEntries.filter(e => e.date.startsWith(monthStr)).forEach(e => {
+  visEntries.filter(e => e.date.startsWith(monthStr) && e.approved !== false).forEach(e => {
     if (e.type === 'income') mInc += Number(e.amount); else mExp += Number(e.amount);
   });
   document.getElementById('mIncome').textContent = fmtMoney(mInc);
@@ -651,9 +595,10 @@ function renderCalendar() {
     const isSel = ds === selectedDateStr;
     const isToday = ds === toISODate(new Date());
     const dEnt = visEntries.filter(e => e.date === ds);
-    const inc = dEnt.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
-    const exp = dEnt.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
-    const overdueSum = dEnt.filter(e => e.overdue).reduce((s, e) => s + Number(e.amount), 0);
+    const inc = dEnt.filter(e => e.type === 'income' && e.approved !== false).reduce((s, e) => s + Number(e.amount), 0);
+    const exp = dEnt.filter(e => e.type === 'expense' && e.approved !== false).reduce((s, e) => s + Number(e.amount), 0);
+    const overdueSum = dEnt.filter(e => e.overdue && e.approved !== false).reduce((s, e) => s + Number(e.amount), 0);
+    const pendingDayCount = dEnt.filter(e => e.approved === false).length;
 
     html += `
       <button onclick="selectDay('${ds}')" class="cal-day text-left p-1.5 rounded-xl border transition flex flex-col justify-between ${
@@ -661,16 +606,19 @@ function renderCalendar() {
           ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-400/50'
           : overdueSum > 0
           ? 'border-rose-300 bg-rose-50/40 hover:bg-rose-50'
+          : pendingDayCount > 0
+          ? 'border-amber-300 bg-amber-50/40 hover:bg-amber-50'
           : 'border-slate-200 hover:bg-slate-50 bg-white'
       }">
         <div class="flex items-center justify-between w-full">
           <span class="text-xs font-bold ${isToday ? 'bg-slate-900 text-white px-1.5 rounded-md' : 'text-slate-700'}">${d}</span>
-          ${overdueSum > 0 ? `<span class="w-2 h-2 rounded-full bg-rose-500" title="Nieopłacone"></span>` : ''}
+          ${overdueSum > 0 ? `<span class="w-2 h-2 rounded-full bg-rose-500" title="Nieopłacone"></span>` : pendingDayCount > 0 ? `<span class="w-2 h-2 rounded-full bg-amber-500" title="Oczekuje na zatwierdzenie"></span>` : ''}
         </div>
         <div class="text-[10px] leading-tight mt-1 space-y-0.5 truncate">
           ${inc > 0 ? `<div class="text-emerald-600 font-semibold">+${inc.toFixed(0)}</div>` : ''}
           ${exp > 0 ? `<div class="text-rose-600 font-semibold">-${exp.toFixed(0)}</div>` : ''}
           ${overdueSum > 0 ? `<div class="text-[9px] font-bold text-rose-700 bg-rose-100 rounded px-1 truncate">nieopł. ${overdueSum.toFixed(0)}</div>` : ''}
+          ${pendingDayCount > 0 ? `<div class="text-[9px] font-bold text-amber-800 bg-amber-100 rounded px-1 truncate">czeka (${pendingDayCount})</div>` : ''}
         </div>
       </button>`;
   }
@@ -689,26 +637,31 @@ function renderDayPanel() {
   document.getElementById('selectedDateLabel').textContent = dt.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'long' });
 
   const entries = getVisibleEntries().filter(e => e.date === selectedDateStr);
-  document.getElementById('finList').innerHTML = entries.length ? entries.map(e => `
-    <div class="p-2.5 rounded-xl border ${e.overdue ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-slate-50'} flex justify-between items-start gap-2">
+  document.getElementById('finList').innerHTML = entries.length ? entries.map(e => {
+    const isPending = e.approved === false;
+    return `
+    <div class="p-2.5 rounded-xl border ${isPending ? 'border-amber-300 bg-amber-50' : e.overdue ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-slate-50'} flex justify-between items-start gap-2">
       <div>
         <div class="text-xs font-bold ${e.type === 'income' ? 'text-emerald-700' : 'text-rose-700'}">
           ${e.type === 'income' ? '+' : '-'}${fmtMoney(e.amount)} • ${e.category}
         </div>
-        <div class="text-[11px] font-medium text-slate-600 mt-0.5">
-          ${e.paymentMethod || 'Przelew'} ${e.overdue ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 font-bold text-[10px]">NIEOPŁACONE</span>' : ''}
+        <div class="text-[11px] font-medium text-slate-600 mt-0.5 flex flex-wrap gap-1 items-center">
+          <span>${e.paymentMethod || 'Przelew'}</span>
+          ${isPending ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 font-bold text-[10px]">DO ZATWIERDZENIA</span>' : ''}
+          ${e.overdue ? '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 font-bold text-[10px]">NIEOPŁACONE</span>' : ''}
         </div>
         ${e.desc ? `<div class="text-xs text-slate-600 mt-0.5">${e.desc}</div>` : ''}
         <div class="text-[11px] text-slate-400">${userNameById(e.workerId)}</div>
       </div>
       <div class="flex flex-col gap-1 shrink-0 text-right">
+        ${isPending && isAdmin() ? `<button onclick="approveEntry('${e.id}')" class="text-[10px] font-semibold px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700">Zatwierdź</button>` : ''}
         <button onclick="toggleOverdue('${e.id}')" class="text-[10px] font-semibold px-2 py-1 rounded border ${e.overdue ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-rose-700 border-rose-200'}">
           ${e.overdue ? 'Opłacone' : 'Zaległe'}
         </button>
         <button onclick="deleteEntry('${e.id}')" class="text-[10px] text-red-500 px-2 py-1 hover:bg-red-50 rounded">Usuń</button>
       </div>
-    </div>
-  `).join('') : '<div class="text-xs text-slate-400 text-center py-4">Brak wpisów finansowych na ten dzień.</div>';
+    </div>`;
+  }).join('') : '<div class="text-xs text-slate-400 text-center py-4">Brak wpisów finansowych na ten dzień.</div>';
 }
 
 function renderUnpaidTable() {
@@ -758,11 +711,20 @@ function addFinance(e) {
     amount: parseFloat(document.getElementById('finAmount').value),
     paymentMethod: document.getElementById('finPayment').value,
     overdue: document.getElementById('finOverdue').checked,
+    approved: isAdmin(),
     desc: document.getElementById('finDesc').value.trim(),
     workerId
   });
   e.target.reset();
   updateCategories();
+  persistState();
+  renderAll();
+}
+
+function approveEntry(id) {
+  const entry = state.entries.find(x => x.id === id);
+  if (!entry || !isAdmin()) return;
+  entry.approved = true;
   persistState();
   renderAll();
 }
@@ -783,7 +745,7 @@ function deleteEntry(id) {
 
 function renderSummary() {
   const monthStr = `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`;
-  const mEntries = state.entries.filter(e => e.date.startsWith(monthStr));
+  const mEntries = state.entries.filter(e => e.date.startsWith(monthStr) && e.approved !== false);
 
   const rows = state.users.map(u => {
     const inc = mEntries.filter(e => e.workerId === u.id && e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
@@ -818,9 +780,9 @@ function renderSummary() {
 function exportCSV() {
   const monthStr = `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`;
   const list = state.entries.filter(e => e.date.startsWith(monthStr));
-  let csv = '\uFEFFData;Typ;Kategoria;Kwota;Forma płatności;Zaległa;Pracownik;Opis\n';
+  let csv = '\uFEFFData;Typ;Kategoria;Kwota;Forma płatności;Zaległa;Zatwierdzona;Pracownik;Opis\n';
   list.forEach(e => {
-    csv += `${e.date};${e.type === 'income' ? 'Dochód' : 'Koszt'};${e.category};${String(e.amount).replace('.', ',')};${e.paymentMethod || 'Przelew'};${e.overdue ? 'TAK' : 'NIE'};${userNameById(e.workerId)};"${(e.desc || '').replace(/"/g, '""')}"\n`;
+    csv += `${e.date};${e.type === 'income' ? 'Dochód' : 'Koszt'};${e.category};${String(e.amount).replace('.', ',')};${e.paymentMethod || 'Przelew'};${e.overdue ? 'TAK' : 'NIE'};${e.approved === false ? 'NIE' : 'TAK'};${userNameById(e.workerId)};"${(e.desc || '').replace(/"/g, '""')}"\n`;
   });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');
@@ -873,7 +835,6 @@ loadLocal();
 populateLoginUsers();
 updateCategories();
 updateUnpaidCategories();
-initFirebase();
 </script>
 </body>
 </html>
